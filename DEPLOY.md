@@ -329,6 +329,31 @@ Vocabulaire :
   « Success. No rows returned ». **En cas de message d'erreur : s'arrêter, ne pas passer au fichier suivant**,
   copier le message. Le fichier en erreur n'a rien modifié.
 
+**Deux scripts pour tout faire en deux lancements** (dossier `supabase/deploy`) :
+
+| Script | Rôle | Résultat attendu |
+|---|---|---|
+| `tout.sql` | Les 17 migrations à la suite, dans l'ordre du § 1.2, chacune avec son `begin` / `commit`. | Une ligne « Les 17 migrations sont appliquées ». |
+| `controles.sql` | Toutes les vérifications finales en **une seule requête**, en lecture seule. | Un tableau `controle / attendu / obtenu / ok`. |
+
+À savoir sur `tout.sql` :
+
+- **Un seul lancement est possible** : aucun des 17 fichiers ne contient d'instruction qui l'interdise (rien qui
+  doive s'exécuter hors transaction, aucun réglage de session, une seule paire `begin` / `commit` par fichier).
+  Aucun découpage en lots n'est nécessaire.
+- **C'est une copie générée** des fichiers de `supabase/migrations` (vérifiée identique, fichier par fichier). Si
+  une migration est corrigée, `tout.sql` doit être régénéré : ne pas le corriger à la main.
+- **En cas d'erreur**, les fichiers précédents restent appliqués, le fichier en erreur n'a rien modifié, les
+  suivants ne sont pas lancés. Chaque fichier est précédé d'un message « Migration n/17 : nom du fichier », mais
+  **l'éditeur SQL de Supabase n'affiche en principe pas ces messages** : pour savoir où l'on en est, lancer la
+  requête **V0** (§ 3). Après correction, `tout.sql` se relance en entier.
+- L'éditeur peut demander une confirmation avant de lancer (le script contient des `drop … if exists`) : confirmer.
+- Jamais lancé à ce jour : c'est la répétition (§ 2.1) qui le valide. Si l'éditeur refusait le script (taille :
+  250 Ko), revenir à la méthode fichier par fichier ci-dessus, qui reste valable.
+
+À savoir sur `controles.sql` : `ok` vaut `true` (conforme), `false` (écart : s'arrêter) ou reste vide (information
+à lire, sans valeur attendue simple). Les requêtes détaillées V1 à V15 de l'annexe servent à diagnostiquer un écart.
+
 ### 2.0 Avant tout (dans la semaine)
 
 - [ ] Commiter et pousser sur `v4` le travail en cours (corrections, interrupteurs, notes de version, documents).
@@ -371,11 +396,22 @@ select jobid, jobname, schedule, command from cron.job;
 
 **Étape 3. Pré-contrôles** : lancer V1, V4 et V5 (§ 3) et **noter les résultats**.
 
-**Étape 4. Appliquer les 17 migrations** dans l'ordre du § 1.2, avec le contrôle indiqué après chacune.
+**Étape 4. Appliquer les 17 migrations** : coller le contenu de `supabase/deploy/tout.sql` dans une nouvelle
+requête de l'éditeur SQL de la copie, « Run ». Attendu : « Les 17 migrations sont appliquées ». En cas d'erreur :
+copier le message, lancer V0 (§ 3) pour repérer le fichier en cause, puis les contrôles détaillés de ce fichier
+(colonne « Contrôle après » du § 1.2).
 
-**Étape 5. Vérifications finales** (toutes dans l'éditeur SQL de la copie)
+**Étape 5. Vérifications finales** : coller le contenu de `supabase/deploy/controles.sql` dans une nouvelle
+requête, « Run ». Attendu : **aucune ligne avec `ok` = `false`**. Lire les lignes dont `ok` est vide (fiches par
+phase, reprises sans date d'acte, fonctions antérieures à la v4).
 
-| Vérification | Requête | Attendu |
+L'empreinte des relances attendue (`f81277d49808377373848fdbc5a6af76`) est celle de la **production**. Sur la
+copie, si la sauvegarde restaurée est plus ancienne, elle peut différer : ce qui compte est qu'elle soit
+identique à celle du pré-contrôle V5 de l'étape 3, lancé sur la même base.
+
+Ce que la requête vérifie (les requêtes V… de l'annexe en donnent le détail) :
+
+| Vérification | Requête détaillée | Attendu |
 |---|---|---|
 | Reprise de l'historique | V2 | **7** transactions « reprise-historique », aucun doublon |
 | CA HT 2026, vue « Tous » | V13 | **113 246,65** |
@@ -399,7 +435,8 @@ La copie contient les données réelles des clients : ne pas la laisser traîner
 
 ### 2.2 Jour J (un soir, hors heures de travail)
 
-Compter 1 h 30. Garder ce document, le dossier `supabase/migrations` et les résultats de la répétition sous la main.
+Compter 1 h 30. Garder ce document, le dossier `supabase/deploy` (et `supabase/migrations` en secours) et les
+résultats de la répétition sous la main.
 
 **Étape 1. Sauvegarde de la production**
 
@@ -411,12 +448,19 @@ Compter 1 h 30. Garder ce document, le dossier `supabase/migrations` et les rés
       noter son identifiant. C'est celui vers lequel on reviendrait.
 
 **Étape 2. Pré-contrôles** : V1, V4, V5. Noter les résultats. V1 doit donner 7 fiches et aucune ligne fautive.
+L'empreinte de V5 doit être `f81277d49808377373848fdbc5a6af76` (valeur relevée en production). Si elle a changé
+depuis (fiche créée, relance validée), c'est normal : remplacer cette valeur par la nouvelle dans
+`controles.sql` (deux occurrences, ligne « Relances : empreinte ») avant de le lancer.
 
 **Étape 3. Migrations**
 
-- [ ] Appliquer les 17 fichiers dans l'ordre du § 1.2, sans pause, avec le contrôle de chacun.
-- [ ] Vérifications finales : les mêmes qu'à l'étape 5 de la répétition (7 reprises, 113 246,65 €, 0 commission,
-      relances identiques, interrupteurs fermés, arrondi en place).
+- [ ] Coller le contenu de `supabase/deploy/tout.sql` dans une nouvelle requête de l'éditeur SQL, « Run ».
+      Attendu : « Les 17 migrations sont appliquées ». En cas d'erreur : s'arrêter, copier le message, lancer V0
+      (§ 3), puis voir le § 2.3, cas 1.
+- [ ] Coller le contenu de `supabase/deploy/controles.sql` dans une nouvelle requête, « Run ». Attendu : aucune
+      ligne avec `ok` = `false` (7 reprises, 113 246,65 €, 0 commission, relances identiques, interrupteurs
+      fermés, corrections de sécurité et arrondi en place). Lire les lignes dont `ok` est vide.
+- [ ] En cas d'écart, diagnostiquer avec la requête détaillée correspondante de l'annexe (V2, V5, V7, V12 à V15).
 
 **Étape 4. Fonctions Edge**
 
@@ -495,7 +539,8 @@ Le lendemain matin :
 **Cas 1. Une migration échoue pendant l'étape 3.**
 Rien de ce fichier n'est appliqué. Ne pas continuer. L'ancienne interface reste en ligne et fonctionne avec les
 fichiers déjà passés, avec une réserve : à partir du fichier n° 5, un changement de phase recalcule la relance.
-Corriger la cause, puis reprendre au fichier en erreur. Si la correction ne peut pas se faire le soir même, ne
+La requête V0 (§ 3) indique quels fichiers sont passés. Corriger la cause, puis relancer `tout.sql` en entier
+(ou reprendre au fichier en erreur avec la méthode fichier par fichier). Si la correction ne peut pas se faire le soir même, ne
 pas mettre la nouvelle interface en ligne et me transmettre le message d'erreur.
 
 **Cas 2. La nouvelle interface pose problème après la mise en ligne.**
@@ -558,6 +603,37 @@ chargement de page pour les transactions.
 ## 3. Annexe : requêtes de contrôle
 
 À coller dans l'éditeur SQL. Ce sont toutes des lectures.
+
+Les vérifications finales sont regroupées dans `supabase/deploy/controles.sql` (une seule requête). Les requêtes
+ci-dessous restent utiles pour les pré-contrôles (V1, V4, V5) et pour diagnostiquer une erreur ou un écart.
+
+**V0. Où en est-on ? (après une erreur de `tout.sql`)**
+
+```sql
+-- Une ligne par migration, avec un objet que ce fichier est le premier à créer.
+-- Attendu après un passage complet : true partout. Le premier false est le fichier en erreur.
+select n, fichier, applique
+from (values
+  (1,  '20261029100000_transactions.sql',             to_regclass('public.transactions') is not null),
+  (2,  '20261030100000_transactions_buyer_fiche.sql', to_regprocedure('public.property_address_label(jsonb)') is not null),
+  (3,  '20261031100000_transactions_promesse.sql',    exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'profiles' and column_name = 'release_notes_seen')),
+  (4,  '20261101100000_promesse_finitions.sql',       exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'app_settings' and column_name = 'seller_promise_days')),
+  (5,  '20261102100000_phase_vendu_relances.sql',     to_regprocedure('public.on_seller_phase_change()') is not null),
+  (6,  '20261103100000_acquereur_existant.sql',       exists (select 1 from pg_proc where pronamespace = 'public'::regnamespace and proname = 'buyer_fiche_transition')),
+  (7,  '20261104100000_remuneration.sql',             to_regclass('public.commission_entries') is not null),
+  (8,  '20261105100000_dossiers_clos.sql',            to_regprocedure('public.close_client(uuid,text)') is not null),
+  (9,  '20261106100000_fiche_etapes.sql',             exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'clients' and column_name = 'estimation_value')),
+  (10, '20261107100000_reouverture_apres_vente.sql',  to_regprocedure('public.undo_sale_buyer_fiche(uuid,uuid)') is not null),
+  (11, '20261108100000_verrouillage_validation.sql',  to_regprocedure('public.sign_promise_sale(uuid,date,date,numeric,numeric)') is not null),
+  (12, '20261110100000_saisie_rapide_ia.sql',         to_regclass('public.ai_parse_logs') is not null),
+  (13, '20261115100000_agences_remerciements.sql',    to_regclass('public.agencies') is not null),
+  (14, '20261115110000_circonstance_echange.sql',     exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'clients' and column_name = 'contact_circumstance')),
+  (15, '20261118100000_mise_en_service.sql',          exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'profiles' and column_name = 'compensation_visible')),
+  (16, '20261118110000_securite_avant_prod.sql',      exists (select 1 from pg_proc where pronamespace = 'public'::regnamespace and proname = 'can_manage_client_fiche')),
+  (17, '20261120100000_arrondis_parts.sql',           exists (select 1 from pg_proc where pronamespace = 'public'::regnamespace and proname = 'refresh_commissions' and prosrc like '%ecart%'))
+) as t (n, fichier, applique)
+order by n;
+```
 
 **V1. Avant le fichier n° 1 : ce que la reprise va créer, et ce qui la ferait échouer**
 
